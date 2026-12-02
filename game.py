@@ -1,16 +1,18 @@
 """
 Module game.py — Moteur du jeu Snake pour le projet SNAKE-AI.
 
-Gère la grille configurable, les déplacements du serpent, les collisions,
-la génération des pommes et le rendu optionnel avec Pygame :
-  - Mode Headless (headless=True) : aucun import de Pygame, rapide pour l'entraînement RL.
-  - Mode Pygame (headless=False)  : interface graphique pour jouer au clavier ou
-    faire la démonstration d'un agent IA entraîné.
+API canonique unique du moteur de jeu :
+  - Direction (UP, RIGHT, DOWN, LEFT)
+  - SnakeGame : grille configurable, déplacements, collisions, génération de
+    pommes et double mode (Headless pour l'entraînement RL / Pygame pour le rendu).
 """
 
 import random
 from enum import Enum
 from typing import Any, List, Optional, Tuple
+
+DEFAULT_GRID_WIDTH = 20
+DEFAULT_GRID_HEIGHT = 20
 
 
 class Direction(Enum):
@@ -86,8 +88,8 @@ class SnakeGame:
 
     def __init__(
         self,
-        grid_width: int = 20,
-        grid_height: int = 20,
+        grid_width: int = DEFAULT_GRID_WIDTH,
+        grid_height: int = DEFAULT_GRID_HEIGHT,
         cell_size: int = 25,
         fps: int = 30,
         headless: bool = False,
@@ -190,7 +192,7 @@ class SnakeGame:
             1 -> Tourner à gauche
             2 -> Tourner à droite
         """
-        if action not in (0, 1, 2):
+        if isinstance(action, bool) or action not in (0, 1, 2):
             raise ValueError(f"Action invalide : {action}. Attendu : 0, 1 ou 2.")
 
         idx = CLOCKWISE_DIRECTIONS.index(self.direction)
@@ -205,19 +207,32 @@ class SnakeGame:
         if new_direction != OPPOSITE_DIRECTIONS[self.direction]:
             self.direction = new_direction
 
-    def is_collision(self, point: Optional[Tuple[int, int]] = None) -> bool:
+    def _is_point_blocked(self, point: Tuple[int, int]) -> bool:
         """
-        Vérifie si une case (par défaut la tête) provoque une collision
-        avec les bordures de la grille ou avec le corps du serpent.
+        Retourne True si `point` est hors limites ou occupé après le mouvement,
+        en tenant compte du fait que la queue se libère si aucune pomme n'est mangée.
         """
-        x, y = self.head if point is None else point
-
+        x, y = point
         if x < 0 or x >= self.grid_width or y < 0 or y >= self.grid_height:
             return True
 
+        will_eat = point == self.apple
+        body_to_check = self.snake if will_eat else self.snake[:-1]
+        return point in body_to_check
+
+    def is_collision(self, point: Optional[Tuple[int, int]] = None) -> bool:
+        """
+        Vérifie si un déplacement vers `point` (ou vers la case suivante selon
+        `self.direction` si `point` est None) provoque une collision avec les
+        bordures de la grille ou avec le corps du serpent.
+        """
         if point is None:
-            return (x, y) in self.snake[1:]
-        return (x, y) in self.snake[:-1]
+            dx, dy = self.direction.value
+            target = (self.head[0] + dx, self.head[1] + dy)
+        else:
+            target = point
+
+        return self._is_point_blocked(target)
 
     def play_step(
         self,
@@ -251,19 +266,12 @@ class SnakeGame:
         dx, dy = self.direction.value
         new_head = (self.head[0] + dx, self.head[1] + dy)
 
-        # 3. Vérification des collisions avant d'appliquer le mouvement
-        will_eat = new_head == self.apple
-        body_to_check = self.snake if will_eat else self.snake[:-1]
-        out_of_bounds = (
-            new_head[0] < 0
-            or new_head[0] >= self.grid_width
-            or new_head[1] < 0
-            or new_head[1] >= self.grid_height
-        )
-
-        if out_of_bounds or new_head in body_to_check:
+        # 3. Vérification unifiée des collisions avant d'appliquer le mouvement
+        if self._is_point_blocked(new_head):
             self.game_over = True
             return True, self.score, False
+
+        will_eat = new_head == self.apple
 
         # 4. Déplacement du serpent
         self.snake.insert(0, new_head)
@@ -449,8 +457,8 @@ class SnakeGame:
 
 
 def run_manual_game(
-    grid_width: int = 20,
-    grid_height: int = 20,
+    grid_width: int = DEFAULT_GRID_WIDTH,
+    grid_height: int = DEFAULT_GRID_HEIGHT,
     fps: int = 10,
     agent: Optional[Any] = None,
     state_fn: Optional[Any] = None,
