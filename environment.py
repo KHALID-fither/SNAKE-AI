@@ -3,14 +3,14 @@
     state = env.reset()
     next_state, reward, done, info = env.step(action)
 
-Modelisation MDP :
-  - Grille           : 20 x 20 cases par defaut.
-  - Actions (3)      : 0 tout droit, 1 tourner a gauche, 2 tourner a droite.
-  - Etat (11 booleens, 2^11 = 2048 etats) :
-        [0:3]  danger immediat devant, a gauche, a droite
+Modelisation MDP (conforme a la section 4.2 du Cahier des Charges) :
+- Grille           : 20 x 20 cases par defaut.
+- Actions (3)      : 0 tout droit, 1 tourner a gauche, 2 tourner a droite.
+- Etat (11 booleens, 2^11 = 2048 etats) :
+        [0:3]  danger immediat (devant, gauche, droite)
         [3:7]  direction courante en one-hot (gauche, droite, haut, bas)
-        [7:11] position relative de la pomme (gauche, droite, haut, bas)
-  - Recompenses      : +10.0 pomme, -10.0 collision, -0.01 pas neutre.
+        [7:11] position relative de la pomme (haut, bas, gauche, droite)
+- Recompenses      : +10.0 pomme, -10.0 collision, -0.01 pas neutre.
 """
 
 import numpy as np
@@ -28,7 +28,8 @@ RECOMPENSE_POMME = 10.0
 RECOMPENSE_COLLISION = -10.0
 RECOMPENSE_PAS = -0.01
 
-# Directions dans le sens horaire a l'ecran : droite, bas, gauche, haut.
+# Directions dans le sens horaire a l'ecran (y croit vers le bas) :
+# droite, bas, gauche, haut.
 SENS_HORAIRE = [(1, 0), (0, 1), (-1, 0), (0, -1)]
 
 
@@ -48,8 +49,20 @@ class SnakeEnv:
         return self.get_state()
 
     def step(self, action):
+        if self.jeu.termine:
+            raise RuntimeError(
+                "Episode deja termine : appeler env.reset() avant un nouvel appel a step()."
+            )
+
+        if isinstance(action, bool) or not isinstance(action, (int, np.integer)):
+            raise ValueError(
+                f"action invalide : attendu entier 0, 1 ou 2, recu {action!r}"
+            )
+        action = int(action)
         if action not in (TOUT_DROIT, TOURNER_GAUCHE, TOURNER_DROITE):
-            raise ValueError("action invalide : attendu 0, 1 ou 2, recu " + str(action))
+            raise ValueError(
+                f"action invalide : attendu 0, 1 ou 2, recu {action}"
+            )
 
         self.jeu.changer_direction(self.direction_apres(action))
 
@@ -57,12 +70,16 @@ class SnakeEnv:
         self.jeu.avancer()
         self.pas_total += 1
 
-        if self.jeu.termine:
-            return self.get_state(), RECOMPENSE_COLLISION, True, self.info("collision")
-
+        # Verifier la pomme avant self.jeu.termine pour distinguer une victoire
+        # (grille pleine) d'une collision.
         if self.jeu.score > score_avant:
             self.pas_sans_pomme = 0
+            if self.jeu.termine:
+                return self.get_state(), RECOMPENSE_POMME, True, self.info("victoire")
             return self.get_state(), RECOMPENSE_POMME, False, self.info("pomme")
+
+        if self.jeu.termine:
+            return self.get_state(), RECOMPENSE_COLLISION, True, self.info("collision")
 
         self.pas_sans_pomme += 1
         if self.pas_sans_pomme > self.pas_max_sans_pomme * len(self.jeu.serpent):
@@ -94,17 +111,20 @@ class SnakeEnv:
             pomme_x, pomme_y = self.jeu.pomme
 
         valeurs = [
+            # [0:3] Danger immediat : devant, gauche, droite
             self.danger(tete_x + devant[0], tete_y + devant[1]),
             self.danger(tete_x + gauche[0], tete_y + gauche[1]),
             self.danger(tete_x + droite[0], tete_y + droite[1]),
+            # [3:7] Direction courante (one-hot) : gauche, droite, haut, bas
             dx == -1,
             dx == 1,
             dy == -1,
             dy == 1,
-            pomme_x < tete_x,
-            pomme_x > tete_x,
+            # [7:11] Position relative de la pomme : haut, bas, gauche, droite
             pomme_y < tete_y,
             pomme_y > tete_y,
+            pomme_x < tete_x,
+            pomme_x > tete_x,
         ]
         return np.array(valeurs, dtype=np.float32)
 
